@@ -3,9 +3,9 @@ name: gstack-agent-audit
 preamble-tier: 2
 version: 1.0.0
 description: |
-  Weekly agent reliability audit. Lints all 5 Paperclip-native agent
-  instruction files (Koda, Orion, Aria, Remi, EAB × AGENTS.md / HEARTBEAT.md /
-  SOUL.md / TOOLS.md = 20 files) against governance/agent-instruction-contract.md,
+  Weekly agent reliability audit. Lints all 3 active Paperclip-native agent
+  instruction files (Koda, Orion, EAB × AGENTS.md / HEARTBEAT.md /
+  SOUL.md / TOOLS.md = 12 files) against governance/agent-instruction-contract.md,
   queries Paperclip API for productive-rate + stranded-issue signals, emits a
   weekly JSON snapshot at governance/audits/weekly/{ISO-date}.json, and
   diffs against the prior week to surface drift. Auto-files [NEEDS-FIX] routed to
@@ -28,12 +28,12 @@ triggers:
 
 # /gstack-agent-audit
 
-Weekly drift detector for the 5 Paperclip-native EVF agents. Wraps `tools/agent-instruction-lint.cjs` (the canonical contract enforcer) plus Paperclip API queries for behavioural signals, and emits a single weekly JSON snapshot for trend tracking.
+Weekly drift detector for the 3 active Paperclip-native EVF agents. Wraps `tools/agent-instruction-lint.cjs` (the canonical contract enforcer) plus Paperclip API queries for behavioural signals, and emits a single weekly JSON snapshot for trend tracking. Dormant agents are deliberately excluded.
 
 ## What it does
 
-1. **Pulls instruction files** — SSH to Mac Mini and copy all 20 files (5 agents × 4 file types) into a local temp dir.
-2. **Lints each file** against `governance/agent-instruction-contract.md` v1.0.3 (uses bundled `agent-instruction-lint.cjs` for self-containment).
+1. **Pulls instruction files** — SSH to Mac Mini and copy all 12 files (3 active agents × 4 file types) into a local temp dir.
+2. **Lints each file** against `governance/agent-instruction-contract.md` v1.0.3 using the canonical `tools/agent-instruction-lint.cjs` resolved from the advisory repo root (Meridian GOV-S06).
 3. **Queries Paperclip behavioural signals** per agent over trailing 24h + 7d:
    - Productive rate (`outputTokens > 10000` ratio)
    - Stranded-issue counts (`status: blocked` whose last heartbeat-run succeeded)
@@ -55,7 +55,7 @@ The audit script auto-detects the git repo as cwd (must run from the EVF repo ro
 ## Inputs (none required)
 
 The script discovers everything it needs:
-- Agent UUIDs hardcoded (5 Paperclip-native agents)
+- Agent UUIDs hardcoded (3 active Paperclip-native agents)
 - SSH key at `~/.ssh/mac-mini` on the host running it
 - Git repo root via `git rev-parse --show-toplevel`
 - Prior week's JSON via filesystem glob (most recent dated file before today)
@@ -80,7 +80,7 @@ Fired weekly via Paperclip routine `[EAB-AUDIT-WEEKLY] Run /gstack-agent-audit` 
 ## See also
 
 - `governance/agent-instruction-contract.md` — what the lint enforces
-- `tools/agent-instruction-lint.cjs` — canonical lint binary (this skill bundles a copy)
+- `tools/agent-instruction-lint.cjs` — canonical lint binary consumed directly from the advisory repo
 - `governance/audits/agent-orchestration-2026-05-07/` — Stage A baseline audit (one-shot, manual)
 - `docs/designs/agent-reliability-program.md` — CEO plan that defined this skill's mandate
 - `governance/audits/agent-orchestration-2026-05-07/platform.md` §"What Stage B should produce" — emit contract this skill implements

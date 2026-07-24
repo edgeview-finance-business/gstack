@@ -2,12 +2,13 @@
 /**
  * audit.cjs — /gstack-agent-audit orchestrator
  *
- * Weekly agent reliability audit for the 5 Paperclip-native EVF agents.
+ * Weekly agent reliability audit for the 3 active Paperclip-native EVF agents.
  *
  * Pipeline:
- *   1. SSH to Mac Mini, copy 20 instruction files (5 agents × 4 file types)
+ *   1. SSH to Mac Mini, copy 12 instruction files (3 agents × 4 file types)
  *      into a local temp dir.
- *   2. Run bundled agent-instruction-lint.cjs against each file.
+ *   2. Run the advisory repo's canonical agent-instruction-lint.cjs against
+ *      each file.
  *   3. Query Paperclip API for behavioural signals (productive-rate + stranded
  *      issues) per agent over trailing 24h + 7d.
  *   4. Aggregate to a weekly snapshot at governance/audits/weekly/{ISO-date}.json.
@@ -53,21 +54,17 @@ const LOCAL_INSTRUCTIONS_BASE = path.join(
 );
 const REMOTE_INSTRUCTIONS_BASE = `~/.paperclip/instances/default/companies/${COMPANY_ID}/agents`;
 
-const AGENTS = [
+const ACTIVE_AGENTS = [
   { name: 'Koda',  uuid: '67e2e675-0a47-4e96-87e3-7714a812a164' },
   { name: 'Orion', uuid: 'ae76d782-7cab-4b44-a65e-be268394eb43' },
-  { name: 'Aria',  uuid: '7201f41a-95b8-40c0-b9f3-045179fc0096' },
-  { name: 'Remi',  uuid: '1279d514-cf4f-4f8e-95b7-ff02a0f26838' },
   { name: 'EAB',   uuid: 'd8ebb5d7-1752-4bde-88a7-d3fbf93dcc7c' },
 ];
+const activeAgentNames = ACTIVE_AGENTS.map((agent) => agent.name);
 
 const EAB_AGENT_ID = 'd8ebb5d7-1752-4bde-88a7-d3fbf93dcc7c';
 // Config-drift routing (EDG-11335): agent-bundle drift is restored from the MC-repo SoT by Koda.
 const KODA_AGENT_ID = '67e2e675-0a47-4e96-87e3-7714a812a164';
 const FILE_TYPES = ['AGENTS.md', 'HEARTBEAT.md', 'SOUL.md', 'TOOLS.md'];
-
-const SCRIPT_DIR = __dirname;
-const LINT_BIN = path.join(SCRIPT_DIR, 'agent-instruction-lint.cjs');
 
 // CLI flags
 const ARGS = process.argv.slice(2);
@@ -85,12 +82,21 @@ function log(msg) {
   process.stderr.write(`[agent-audit] ${msg}\n`);
 }
 
+function pathApiFor(target) {
+  return target && target.includes('/') && !target.includes('\\') ? path.posix : path;
+}
+
+function resolveLintBin(repoRoot) {
+  return pathApiFor(repoRoot).join(repoRoot, 'tools', 'agent-instruction-lint.cjs');
+}
+
 function isRepoRoot(candidate, options = {}) {
   const exists = options.exists || fs.existsSync;
   if (!candidate) return false;
+  const pathApi = pathApiFor(candidate);
   return (
-    exists(path.join(candidate, '.git')) &&
-    exists(path.join(candidate, 'governance', 'agent-instruction-contract.md'))
+    exists(pathApi.join(candidate, '.git')) &&
+    exists(pathApi.join(candidate, 'governance', 'agent-instruction-contract.md'))
   );
 }
 
@@ -107,19 +113,21 @@ function gitRepoRoot(options = {}) {
   }
 
   const ancestorChain = [];
-  let probe = path.resolve(cwd);
+  const cwdPath = pathApiFor(cwd);
+  let probe = cwdPath.resolve(cwd);
   while (true) {
     ancestorChain.push(probe);
-    const parent = path.dirname(probe);
+    const parent = cwdPath.dirname(probe);
     if (parent === probe) break;
     probe = parent;
   }
 
   const candidates = [];
   for (const base of ancestorChain) {
+    const basePath = pathApiFor(base);
     candidates.push(base);
-    candidates.push(path.join(base, 'evf-advisory-board'));
-    candidates.push(path.join(base, 'clawd', 'evf-advisory-board'));
+    candidates.push(basePath.join(base, 'evf-advisory-board'));
+    candidates.push(basePath.join(base, 'clawd', 'evf-advisory-board'));
   }
   candidates.push(path.join(os.homedir(), 'clawd-eab', 'evf-advisory-board'));
 
@@ -227,7 +235,7 @@ function httpRequest(method, urlPath, body) {
 }
 
 // ---------------------------------------------------------------------------
-// Step 1: Pull all 20 instruction files into local temp dir
+// Step 1: Pull all 12 instruction files into local temp dir
 // ---------------------------------------------------------------------------
 
 function pullInstructionFiles() {
@@ -240,7 +248,7 @@ function pullInstructionFiles() {
       : `  Source: remote Paperclip tree over SSH (${SSH_HOST})`,
   );
 
-  for (const agent of AGENTS) {
+  for (const agent of ACTIVE_AGENTS) {
     const agentDir = path.join(tmpDir, agent.name);
     fs.mkdirSync(agentDir, { recursive: true });
     for (const ft of FILE_TYPES) {
@@ -274,10 +282,10 @@ function pullInstructionFiles() {
 // Step 2: Lint each file
 // ---------------------------------------------------------------------------
 
-function lintAllFiles(tmpDir) {
-  const lintModule = require(LINT_BIN);
+function lintAllFiles(tmpDir, lintBin) {
+  const lintModule = require(lintBin);
   const findings = [];
-  for (const agent of AGENTS) {
+  for (const agent of ACTIVE_AGENTS) {
     for (const ft of FILE_TYPES) {
       const filePath = path.join(tmpDir, agent.name, ft);
       const fileFindings = lintModule.lintFile(filePath);
@@ -303,7 +311,7 @@ function computeBehaviouralSignals() {
   const ms24h = 24 * 60 * 60 * 1000;
   const ms7d = 7 * 24 * 60 * 60 * 1000;
 
-  for (const agent of AGENTS) {
+  for (const agent of ACTIVE_AGENTS) {
     const result = {
       agent: agent.name,
       uuid: agent.uuid,
@@ -389,7 +397,7 @@ function buildSnapshot(findings, behavioural, contractVersion) {
     captured_by: os.hostname(),
     company_id: COMPANY_ID,
     contract_version: contractVersion,
-    agents_audited: AGENTS.map((a) => a.name),
+    agents_audited: activeAgentNames,
     summary: {
       total_findings: findings.length,
       p0_count: p0.length,
@@ -585,8 +593,9 @@ function main() {
     log('Step 1: Pulling instruction files from Mac Mini...');
     const tmpDir = pullInstructionFiles();
 
-    log('Step 2: Linting all 20 files...');
-    const findings = lintAllFiles(tmpDir);
+    const lintBin = resolveLintBin(repoRoot);
+    log(`Step 2: Linting all 12 files with ${lintBin}...`);
+    const findings = lintAllFiles(tmpDir, lintBin);
     log(`  ${findings.length} findings (P0=${findings.filter((f) => f.severity === 'P0').length}, P1=${findings.filter((f) => f.severity === 'P1').length}, P2=${findings.filter((f) => f.severity === 'P2').length})`);
 
     log('Step 3: Querying Paperclip behavioural signals...');
@@ -653,4 +662,11 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { main, resolveRuntimeContext, gitRepoRoot, isRepoRoot };
+module.exports = {
+  main,
+  resolveRuntimeContext,
+  gitRepoRoot,
+  isRepoRoot,
+  resolveLintBin,
+  activeAgentNames,
+};

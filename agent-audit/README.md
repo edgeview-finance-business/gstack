@@ -1,6 +1,6 @@
 # gstack-agent-audit
 
-Weekly drift detector for the 5 Paperclip-native EVF agents (Koda, Orion, Aria, Remi, EAB).
+Weekly drift detector for the 3 active Paperclip-native EVF agents (Koda, Orion, EAB). Dormant agents are deliberately excluded.
 
 ## What this skill does
 
@@ -12,7 +12,7 @@ Wraps `tools/agent-instruction-lint.cjs` (the canonical contract enforcer) plus 
 ~/.claude/skills/gstack/agent-audit/
   ├── SKILL.md                       — Claude Code skill definition (frontmatter + invocation)
   ├── audit.cjs                      — Node orchestrator (this is the entry point)
-  ├── agent-instruction-lint.cjs     — Bundled copy of tools/agent-instruction-lint.cjs (self-contained)
+  ├── audit.test.cjs                 — Runtime and source-contract regression tests
   └── README.md                      — This file
 ```
 
@@ -54,7 +54,7 @@ Routine UUID + creation details are captured in the deployment notes for the bui
   "captured_by": "<hostname>",
   "company_id": "0f67b51d-141a-4ee6-9c84-73a3e9ee3fe1",
   "contract_version": "1.0.3",
-  "agents_audited": ["Koda", "Orion", "Aria", "Remi", "EAB"],
+  "agents_audited": ["Koda", "Orion", "EAB"],
   "summary": { "total_findings": 0, "p0_count": 0, "p1_count": 0, "p2_count": 0 },
   "findings": [],
   "behavioural_signals": {
@@ -96,8 +96,8 @@ Routine UUID + creation details are captured in the deployment notes for the bui
 
 ## Maintenance
 
-- **Bundled lint binary** is a copy of `tools/agent-instruction-lint.cjs`. When the canonical lint version bumps, refresh this copy: `cp <repo>/tools/agent-instruction-lint.cjs ~/.claude/skills/gstack/agent-audit/agent-instruction-lint.cjs`.
-- **Mac Mini sync** — Z1 holds the canonical edit copy; Mac Mini gets synced via scp. Keep both in step.
+- **Canonical lint binary** is resolved from the detected `evf-advisory-board` repo root at `tools/agent-instruction-lint.cjs`. The skill keeps no duplicate copy (Meridian GOV-S06).
+- **Deployment** — this directory is reviewed source in the EVF gstack fork and reaches the Mac Mini only through the reviewed gstack deployment lane.
 - **Contract version** is read from `governance/agent-instruction-contract.md` and recorded in each snapshot for traceability.
 
 ## See also
