@@ -24,6 +24,12 @@ node ~/.claude/skills/gstack/agent-audit/audit.cjs
 
 Run from anywhere inside the EVF repo (`evf-advisory-board`). The script auto-detects the git repo root via `git rev-parse --show-toplevel` and writes outputs there.
 
+The normal Mini-local Paperclip run injects `PAPERCLIP_API_KEY` for every API
+request and `PAPERCLIP_RUN_ID` for mutations. Credentials are passed to curl
+through stdin configuration, never process arguments. A remote read-only run
+can resolve the Mini-local board key; remote mutations fail closed without both
+injected values.
+
 ### Flags
 
 - `--dry-run` — Skip Paperclip writes (issues + analytics writes still happen locally for debugging)
@@ -89,6 +95,8 @@ Routine UUID + creation details are captured in the deployment notes for the bui
 **`ssh failed (exit 255)`** — SSH key path mismatch. The script tries `~/.ssh/mac-mini` (native) first, then `/c/Users/DanPeters/.ssh/mac-mini` (Windows-Bash). On Mac Mini, the native path applies. On Z1 Windows-Bash, the POSIX-style path applies. Verify with `ssh -i <path> danpeters@dans-mac-mini "echo ok"`.
 
 **`Paperclip API … failed`** — Paperclip binds to 127.0.0.1 only; the script reaches it via SSH-to-localhost-curl. If Paperclip is down or v2026.x has shifted endpoint shapes, the script logs the error and emits the snapshot with `behavioural_signals.<agent>.error` populated. Lint findings still flow through.
+
+**`PAPERCLIP_API_KEY is required`** — Run through the Paperclip routine so authenticated request context is injected. Remote read-only/dry-run execution can resolve the Mini-local board key without placing it in process arguments; remote mutations fail closed without both API key and run ID.
 
 **False-positive P0 on first run** — If lint reports unexpected P0 findings, check whether the contract has been edited since the agent files were last rewritten. The contract is the source of truth; agent files must conform.
 

@@ -52,13 +52,14 @@ node ~/.claude/skills/gstack/agent-audit/audit.cjs
 
 The audit script auto-detects the git repo as cwd (must run from the EVF repo root or any subdirectory). Run from `C:\GitHub Repos\evf-advisory-board` on Z1 or `~/clawd-eab/evf-advisory-board` (or wherever the repo is checked out) on Mac Mini.
 
-## Inputs (none required)
+## Inputs
 
-The script discovers everything it needs:
+The script discovers its runtime surfaces and receives request context from Paperclip:
 - Agent UUIDs hardcoded (3 active Paperclip-native agents)
 - SSH key at `~/.ssh/mac-mini` on the host running it
 - Git repo root via `git rev-parse --show-toplevel`
 - Prior week's JSON via filesystem glob (most recent dated file before today)
+- Paperclip-injected `PAPERCLIP_API_KEY` for all API requests and `PAPERCLIP_RUN_ID` for mutations; remote mutations fail closed without both
 
 ## Expected outputs
 
@@ -71,6 +72,7 @@ The script discovers everything it needs:
 
 - **SSH unreachable** — script exits non-zero with clear error, files `[BUG]` issue if Paperclip API is reachable from the runner
 - **Paperclip API down** — script continues with lint-only output; behavioural section marked `unavailable`
+- **Paperclip request context absent** — local requests fail closed without `PAPERCLIP_API_KEY`; mutations also require `PAPERCLIP_RUN_ID`
 - **Contract version drift** — `agent-instruction-contract.md` revision is captured in snapshot for traceability
 
 ## Routine driver

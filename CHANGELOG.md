@@ -15,13 +15,18 @@ Paperclip agents: Koda, Orion, and EAB.
 
 - `agent-audit/audit.test.cjs`: regression coverage for canonical lint
   resolution, active-agent scope, Mac Mini local-runtime detection, SSH
-  fallback, and Paperclip wrapper-workspace repo discovery.
+  fallback, Paperclip wrapper-workspace repo discovery, authenticated local and
+  SSH curl construction, and FC-004 issue filings.
 
 #### Changed
 
 - `agent-audit/audit.cjs`: resolve `tools/agent-instruction-lint.cjs` from the
   detected advisory repo root and exclude dormant Aria/Remi from pulls, lint,
   behavioural queries, and snapshots.
+- `agent-audit/audit.cjs`: authenticate every Paperclip API request, attach the
+  run ID to mutations, fail on non-2xx responses, keep credentials out of
+  process arguments, and emit AVD-complete `[NEEDS-FIX]`/`[BUG]` issues routed
+  to Koda.
 - `agent-audit/README.md` and `agent-audit/SKILL.md`: document reviewed-source
   deployment and the Meridian GOV-S06 reference-don't-duplicate contract.
 

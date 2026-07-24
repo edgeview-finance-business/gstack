@@ -77,3 +77,82 @@ test('gitRepoRoot still prefers git when cwd is already inside the repo', () => 
 
   assert.equal(repoRoot, '/tmp/paperclip-workspace/clawd/evf-advisory-board');
 });
+
+test('local Paperclip curl uses authenticated config, run-id, and fail-with-body', () => {
+  const calls = [];
+  const result = audit.httpRequest(
+    'POST',
+    '/api/companies/company/issues',
+    { title: 'x' },
+    {
+      runtime: { useLocalPaperclip: true },
+      env: { PAPERCLIP_API_KEY: 'pcp_secret', PAPERCLIP_RUN_ID: 'run-123' },
+      spawnSync: (command, args, options) => {
+        calls.push({ command, args, options });
+        return { status: 0, stdout: '{"id":"issue-1"}', stderr: '' };
+      },
+    },
+  );
+
+  assert.deepEqual(result, { id: 'issue-1' });
+  assert.equal(calls[0].command, 'curl');
+  assert.ok(calls[0].args.includes('--fail-with-body'));
+  assert.deepEqual(calls[0].args.slice(-2), ['--config', '-']);
+  assert.match(calls[0].options.input, /Authorization: Bearer pcp_secret/);
+  assert.match(calls[0].options.input, /X-Paperclip-Run-Id: run-123/);
+  assert.doesNotMatch(calls[0].args.join(' '), /pcp_secret/);
+});
+
+test('SSH Paperclip curl keeps credentials off argv and fails on non-2xx', () => {
+  const calls = [];
+  assert.throws(
+    () =>
+      audit.httpRequest('GET', '/api/issues/issue-1', null, {
+        runtime: {
+          useLocalPaperclip: false,
+          sshKey: '/mock/.ssh/mac-mini',
+        },
+        env: { PAPERCLIP_API_KEY: 'pcp_secret' },
+        spawnSync: (command, args, options) => {
+          calls.push({ command, args, options });
+          return { status: 22, stdout: '{"error":"forbidden"}', stderr: 'curl: (22)' };
+        },
+      }),
+    /Paperclip API GET .* failed/,
+  );
+
+  assert.equal(calls[0].command, 'ssh');
+  assert.match(calls[0].args.at(-1), /curl .*--fail-with-body.*--config -/);
+  assert.doesNotMatch(calls[0].args.join(' '), /pcp_secret/);
+  assert.match(calls[0].options.input, /Authorization: Bearer pcp_secret/);
+});
+
+test('auto-filed drift and crash issues carry FC-004 AVD blocks and route to Koda', () => {
+  const drift = audit.buildDriftFixIssueBody(
+    {
+      contract_version: '1.0.3',
+      findings: [
+        {
+          id: 'P0-example',
+          agents: ['Koda'],
+          description: 'example drift',
+        },
+      ],
+    },
+    {
+      new_p0: 1,
+      new_p0_ids: ['P0-example'],
+      new_p1: 0,
+      resolved: 0,
+      against_prior: 'prior.json',
+    },
+  );
+  const bug = audit.buildBugIssueBody('boom');
+
+  for (const issue of [drift, bug]) {
+    assert.match(issue.description, /paperclip-avd-definition-of-success:start/);
+    assert.match(issue.description, /Acceptance check artefact:/);
+    assert.match(issue.description, /paperclip-avd-definition-of-success:end/);
+    assert.equal(issue.assigneeAgentId, '67e2e675-0a47-4e96-87e3-7714a812a164');
+  }
+});

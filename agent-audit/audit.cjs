@@ -61,7 +61,6 @@ const ACTIVE_AGENTS = [
 ];
 const activeAgentNames = ACTIVE_AGENTS.map((agent) => agent.name);
 
-const EAB_AGENT_ID = 'd8ebb5d7-1752-4bde-88a7-d3fbf93dcc7c';
 // Config-drift routing (EDG-11335): agent-bundle drift is restored from the MC-repo SoT by Koda.
 const KODA_AGENT_ID = '67e2e675-0a47-4e96-87e3-7714a812a164';
 const FILE_TYPES = ['AGENTS.md', 'HEARTBEAT.md', 'SOUL.md', 'TOOLS.md'];
@@ -197,18 +196,44 @@ function parseJsonResponse(method, urlPath, stdout) {
   }
 }
 
-function httpRequest(method, urlPath, body) {
-  const url = `http://${PAPERCLIP_HOST}:${PAPERCLIP_PORT}${urlPath}`;
-  const args = ['-s', '-X', method, url];
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+function buildCurlArgs(method, url, body) {
+  const args = ['--silent', '--show-error', '--fail-with-body', '--request', method, url];
   if (body) {
-    args.push('-H', 'Content-Type: application/json', '-d', JSON.stringify(body));
+    args.push('--header', 'Content-Type: application/json', '--data', JSON.stringify(body));
   }
-  const runtime = resolveRuntimeContext();
+  return args;
+}
+
+function curlConfig(apiKey, runId, mutation) {
+  if (!apiKey) throw new Error('PAPERCLIP_API_KEY is required for Paperclip API requests');
+  if (mutation && !runId) {
+    throw new Error('PAPERCLIP_RUN_ID is required for Paperclip API mutations');
+  }
+  const lines = [`header = "Authorization: Bearer ${apiKey.replace(/["\\]/g, '\\$&')}"`];
+  if (mutation) {
+    lines.push(`header = "X-Paperclip-Run-Id: ${runId.replace(/["\\]/g, '\\$&')}"`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function httpRequest(method, urlPath, body, options = {}) {
+  const url = `http://${PAPERCLIP_HOST}:${PAPERCLIP_PORT}${urlPath}`;
+  const args = buildCurlArgs(method, url, body);
+  const runtime = options.runtime || resolveRuntimeContext();
+  const spawn = options.spawnSync || spawnSync;
+  const env = options.env || process.env;
+  const mutation = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method);
 
   if (runtime.useLocalPaperclip) {
-    const result = spawnSync('curl', args, {
+    const config = curlConfig(env.PAPERCLIP_API_KEY, env.PAPERCLIP_RUN_ID, mutation);
+    const result = spawn('curl', [...args, '--config', '-'], {
       encoding: 'utf8',
       maxBuffer: 100 * 1024 * 1024,
+      input: config,
     });
     if (result.status !== 0) {
       throw new Error(
@@ -219,12 +244,30 @@ function httpRequest(method, urlPath, body) {
   }
 
   // Reach the Mac Mini-local API via SSH when running from another machine.
-  const curlCmd = `curl ${args
-    .map((a) => `'${a.replace(/'/g, "'\\''")}'`)
-    .join(' ')}`;
-  const result = spawnSync('ssh', ['-i', runtime.sshKey, SSH_HOST, curlCmd], {
+  let curlCmd;
+  let config;
+  if (env.PAPERCLIP_API_KEY) {
+    config = curlConfig(env.PAPERCLIP_API_KEY, env.PAPERCLIP_RUN_ID, mutation);
+    curlCmd = `curl ${args.map(shellQuote).join(' ')} --config -`;
+  } else {
+    if (mutation) {
+      throw new Error(
+        'PAPERCLIP_API_KEY and PAPERCLIP_RUN_ID are required for remote Paperclip API mutations',
+      );
+    }
+    curlCmd = [
+      'key="$(bash ~/clawd-shared/tools/emit-local-session-key.sh 2>/dev/null)"',
+      '[ -n "$key" ]',
+      `printf 'header = "Authorization: Bearer %s"\\n' "$key" | curl ${args
+        .map(shellQuote)
+        .join(' ')} --config -`,
+    ].join(' && ');
+    config = undefined;
+  }
+  const result = spawn('ssh', ['-i', runtime.sshKey, SSH_HOST, curlCmd], {
     encoding: 'utf8',
     maxBuffer: 100 * 1024 * 1024,
+    ...(config ? { input: config } : {}),
   });
   if (result.status !== 0) {
     throw new Error(
@@ -470,11 +513,7 @@ function computeDiff(current, prior) {
 // re-guard), NOT a [DAN-FYI] to Dan's board where it rots until a manual stocktake finds it. P0 =
 // priority high, same-day expectation. See governance/paperclip-issue-routing.md
 // § Config-drift remediation routing.
-function fileDriftFixIssue(snapshot, diff) {
-  if (NO_ISSUE) {
-    log('  --no-issue / --dry-run: skipping [NEEDS-FIX] issue creation');
-    return null;
-  }
+function buildDriftFixIssueBody(snapshot, diff) {
   const lines = [];
   lines.push(`Weekly agent audit detected ${diff.new_p0} new P0 agent-bundle drift finding(s).`);
   lines.push('');
@@ -496,25 +535,40 @@ function fileDriftFixIssue(snapshot, diff) {
   lines.push(`- resolved: ${diff.resolved}`);
   lines.push('');
   lines.push('Full details in the JSON snapshot. Reference: `governance/agent-instruction-contract.md` v' + (snapshot.contract_version || 'unknown') + '.');
+  lines.push('');
+  lines.push('<!-- paperclip-avd-definition-of-success:start -->');
+  lines.push('## Definition of Success');
+  lines.push('Outcome claim: The affected active-agent instruction bundles are restored from their canonical repo source and the P0 drift no longer fires.');
+  lines.push('Observable signal: A fresh agent-audit snapshot contains none of the listed new P0 finding IDs.');
+  lines.push('Probe: Run `node ~/.claude/skills/gstack/agent-audit/audit.cjs --dry-run` against the deployed active-agent bundles.');
+  lines.push('Pass condition: The command exits zero, active-agent P0 is zero for the listed drift, and canonical-source/deployed hashes or diffs are recorded.');
+  lines.push('Independence: Orion verifies the merged canonical fix and the deployed recurrence probe; the Koda builder does not self-attest.');
+  lines.push('Acceptance check artefact: Commit the affected `<agent>-agent/*.md` source changes and any contract regression in the fixing repo; attach exact paths and the fresh snapshot in closing evidence.');
+  lines.push('Standing regression: The weekly agent-audit routine reruns the same contract and re-files on any new P0 drift.');
+  lines.push('<!-- paperclip-avd-definition-of-success:end -->');
 
-  const body = {
+  return {
     title: `[NEEDS-FIX] Weekly agent audit ${TODAY_ISO}: ${diff.new_p0} new P0 agent-bundle drift`,
     description: lines.join('\n'),
     priority: 'high',
     status: 'todo',
     assigneeAgentId: KODA_AGENT_ID,
   };
+}
+
+function fileDriftFixIssue(snapshot, diff) {
+  if (NO_ISSUE) {
+    log('  --no-issue / --dry-run: skipping [NEEDS-FIX] issue creation');
+    return null;
+  }
+  const body = buildDriftFixIssueBody(snapshot, diff);
   const created = httpRequest('POST', `/api/companies/${COMPANY_ID}/issues`, body);
   log(`  Filed [NEEDS-FIX] drift-fix issue → Koda: ${created && created.id}`);
   return created && created.id;
 }
 
-function fileBugIssue(stderr) {
-  if (NO_ISSUE) {
-    log('  --no-issue / --dry-run: skipping [BUG] issue creation');
-    return null;
-  }
-  const body = {
+function buildBugIssueBody(stderr) {
+  return {
     title: `[BUG] /gstack-agent-audit crashed ${TODAY_ISO}`,
     description: [
       `Weekly agent audit run failed.`,
@@ -525,11 +579,30 @@ function fileBugIssue(stderr) {
       '```',
       '',
       'Reference: `~/.claude/skills/gstack/agent-audit/audit.cjs`. Investigate, fix, and re-run.',
+      '',
+      '<!-- paperclip-avd-definition-of-success:start -->',
+      '## Definition of Success',
+      'Outcome claim: The agent-audit crash is fixed in reviewed source and the deployed audit completes normally.',
+      'Observable signal: The focused regression and a deployed `--dry-run` both exit zero and emit a valid snapshot.',
+      'Probe: Run `node --test agent-audit/audit.test.cjs`, deploy the merged gstack source, then run `node ~/.claude/skills/gstack/agent-audit/audit.cjs --dry-run`.',
+      'Pass condition: Tests are green, the deployed command returns `ok: true`, and no replacement crash issue is filed.',
+      'Independence: Orion reviews the Koda-authored fix and verifies the deployed recurrence probe.',
+      'Acceptance check artefact: `agent-audit/audit.test.cjs` ships with the fix and covers the reproduced failure.',
+      'Standing regression: The committed test and weekly deployed audit re-alarm if the crash recurs.',
+      '<!-- paperclip-avd-definition-of-success:end -->',
     ].join('\n'),
     priority: 'high',
     status: 'todo',
-    assigneeAgentId: EAB_AGENT_ID,
+    assigneeAgentId: KODA_AGENT_ID,
   };
+}
+
+function fileBugIssue(stderr) {
+  if (NO_ISSUE) {
+    log('  --no-issue / --dry-run: skipping [BUG] issue creation');
+    return null;
+  }
+  const body = buildBugIssueBody(stderr);
   try {
     const created = httpRequest('POST', `/api/companies/${COMPANY_ID}/issues`, body);
     log(`  Filed [BUG] issue: ${created && created.id}`);
@@ -669,4 +742,7 @@ module.exports = {
   isRepoRoot,
   resolveLintBin,
   activeAgentNames,
+  httpRequest,
+  buildDriftFixIssueBody,
+  buildBugIssueBody,
 };
