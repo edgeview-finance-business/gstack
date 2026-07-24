@@ -10,7 +10,7 @@ description: |
   weekly JSON snapshot at governance/audits/weekly/{ISO-date}.json, and
   diffs against the prior week to surface drift. Auto-files [NEEDS-FIX] routed to
   Koda @ high when new P0 findings appear (agent-bundle drift, restore from MC-repo
-  SoT — config-drift routing per EDG-11335); auto-files [BUG] against EAB if the
+  SoT — config-drift routing per EDG-11335); auto-files [BUG] against Koda if the
   audit crashes.
   Use when: "audit agents", "agent reliability check", "/gstack-agent-audit",
   "weekly agent audit". (gstack)
@@ -41,7 +41,7 @@ Weekly drift detector for the 3 active Paperclip-native EVF agents. Wraps `tools
 5. **Diffs against prior week** if it exists — surfaces `new_p0`, `new_p1`, `resolved` counts.
 6. **Auto-files Paperclip issues**:
    - `[NEEDS-FIX]` routed to Koda @ `high` if `new_p0 > 0` (agent-bundle drift — restore from MC-repo SoT; config-drift routing per EDG-11335)
-   - `[BUG]` against EAB if audit crashes (with stderr capture)
+   - `[BUG]` routed to Koda if audit crashes (with stderr capture)
 7. **Appends analytics line** to `~/.gstack/analytics/agent-audit.jsonl`.
 
 ## Invocation

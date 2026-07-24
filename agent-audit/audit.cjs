@@ -15,7 +15,7 @@
  *   5. Diff against prior week if it exists (new_p0 / new_p1 / resolved).
  *   6. If new_p0 > 0: file [NEEDS-FIX] Paperclip issue routed to Koda @ high (agent-bundle drift,
  *      restore from MC-repo SoT). Config-drift routing per EDG-11335. NOT a [DAN-FYI].
- *   7. If crash: file [BUG] issue against EAB with stderr.
+ *   7. If crash: file [BUG] issue routed to Koda with stderr.
  *   8. Append analytics line to ~/.gstack/analytics/agent-audit.jsonl.
  *
  * Pure Node 18+ stdlib. Shells out to ssh + scp + node only.
