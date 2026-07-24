@@ -6,6 +6,10 @@
 
 - `agent-audit/SKILL.md`: keep the committed skill name aligned with setup
   normalisation so deploying reviewed source leaves the gstack checkout clean.
+- Pin `diff` to the Dependabot-readable safe release `8.0.3`, update the Bun
+  lockfile, and add a standing regression guard for GHSA-73rr-hh4g-fpgx.
+- Preserve whether a tab was active across Playwright's synchronous close event
+  so closing the final tab reliably creates its replacement.
 
 ## [1.60.1.2] - 2026-07-24
 
