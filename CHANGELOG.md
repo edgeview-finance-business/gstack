@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.60.1.3] - 2026-07-24
+
+### Fixed
+
+- `agent-audit/SKILL.md`: keep the committed skill name aligned with setup
+  normalisation so deploying reviewed source leaves the gstack checkout clean.
+
 ## [1.60.1.2] - 2026-07-24
 
 ## **The EVF agent audit is now reviewable, deployable source instead of lost host-local state.**
