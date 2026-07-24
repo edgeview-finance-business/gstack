@@ -1,5 +1,5 @@
 ---
-name: gstack-agent-audit
+name: agent-audit
 preamble-tier: 2
 version: 1.0.0
 description: |
