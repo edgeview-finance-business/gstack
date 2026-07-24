@@ -15,28 +15,24 @@
 // Subcommands:
 //   classify --base <branch> [--version-path <p>]
 //       Compares VERSION vs origin/<base>:VERSION vs package.json.version.
-//       Repositories with a committed .gstack/version-mode containing exactly
-//       "version-only" treat VERSION as authoritative and ignore package.json.
 //       Emits JSON: { state, baseVersion, currentVersion, pkgVersion, pkgExists }
 //       state ∈ FRESH | ALREADY_BUMPED | DRIFT_STALE_PKG | DRIFT_UNEXPECTED
 //       Exit 0 on a decidable state (incl. DRIFT_UNEXPECTED — it's a real state
 //       the caller must handle), exit 2 on bad args / unresolvable base.
 //
 //   write --version <X.Y.Z.W> [--version-path <p>]
-//       Validates the 4-digit pattern, writes VERSION + package.json.version in
-//       the default dual-write mode, or VERSION only for an explicit
-//       .gstack/version-mode contract. Use for the FRESH bump (or an approved
-//       queue rebump). Exit 3 on a dual-write half-write (VERSION written,
-//       package.json failed) so the caller knows drift exists; the next
-//       classify() will report DRIFT_STALE_PKG.
+//       Validates the 4-digit pattern, writes VERSION + package.json.version.
+//       Use for the FRESH bump (or an approved queue rebump). Exit 3 on a
+//       half-write (VERSION written, package.json failed) so the caller knows
+//       drift exists; the next classify() will report DRIFT_STALE_PKG.
 //
 //   repair [--version-path <p>]
 //       DRIFT_STALE_PKG path: sync package.json.version to the current VERSION
 //       file. No bump. Validates the VERSION pattern first.
 //
-// Contract: classify NEVER writes. write/repair mutate only the version sources
-// declared by the repository contract. No git mutation, no network. Mirrors
-// gstack-next-version's reader/writer split so /ship composes them.
+// Contract: classify NEVER writes. write/repair mutate VERSION + package.json
+// only. No git mutation, no network. Mirrors gstack-next-version's reader/writer
+// split so /ship composes them.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -46,7 +42,6 @@ const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/;
 const DEFAULT = "0.0.0.0";
 
 type State = "FRESH" | "ALREADY_BUMPED" | "DRIFT_STALE_PKG" | "DRIFT_UNEXPECTED";
-type VersionMode = "dual-write" | "version-only";
 
 function fail(msg: string, code = 2): never {
   process.stderr.write(`gstack-version-bump: ${msg}\n`);
@@ -76,24 +71,6 @@ function readVersionFile(p: string): string {
   } catch {
     return DEFAULT;
   }
-}
-
-/** Explicit repository contract. Absence preserves the historical dual-write mode. */
-function readVersionMode(cwd: string): VersionMode {
-  const modePath = join(cwd, ".gstack", "version-mode");
-  if (!existsSync(modePath)) return "dual-write";
-  let mode: string;
-  try {
-    mode = readFileSync(modePath, "utf-8").trim();
-  } catch {
-    fail(".gstack/version-mode exists but cannot be read.", 2);
-  }
-  if (mode === "version-only") return mode;
-  fail(
-    `.gstack/version-mode must contain exactly "version-only"; got ${JSON.stringify(mode)}. ` +
-      "Remove the file to use the default VERSION + package.json dual-write contract.",
-    2,
-  );
 }
 
 /** package.json version + existence, parsed without spawning node. */
@@ -141,16 +118,7 @@ function baseVersion(cwd: string, base: string, versionRel: string): string {
   }
 }
 
-function classifyState(
-  current: string,
-  base: string,
-  pkgExists: boolean,
-  pkgVersion: string,
-  versionMode: VersionMode = "dual-write",
-): State {
-  if (versionMode === "version-only") {
-    return current === base ? "FRESH" : "ALREADY_BUMPED";
-  }
+function classifyState(current: string, base: string, pkgExists: boolean, pkgVersion: string): State {
   if (current === base) {
     // VERSION unchanged vs base. A diverging package.json means someone hand-edited
     // package.json bypassing /ship — unsafe to guess which is authoritative.
@@ -169,11 +137,8 @@ function cmdClassify(args: string[], cwd: string): void {
   const versionRel = argVal(args, "--version-path") ?? "VERSION";
   const current = readVersionFile(versionPath);
   const baseV = baseVersion(cwd, base!, versionRel);
-  const versionMode = readVersionMode(cwd);
-  const pkg = versionMode === "version-only"
-    ? { exists: existsSync(join(cwd, "package.json")), version: "" }
-    : readPkgVersion(cwd);
-  const state = classifyState(current, baseV, pkg.exists, pkg.version, versionMode);
+  const pkg = readPkgVersion(cwd);
+  const state = classifyState(current, baseV, pkg.exists, pkg.version);
   process.stdout.write(
     JSON.stringify({
       state,
@@ -181,7 +146,6 @@ function cmdClassify(args: string[], cwd: string): void {
       currentVersion: current,
       pkgVersion: pkg.version || null,
       pkgExists: pkg.exists,
-      versionMode,
     }) + "\n",
   );
   // DRIFT_UNEXPECTED is a real, decidable state — the caller stops on it, but the
@@ -195,11 +159,9 @@ function cmdWrite(args: string[], cwd: string): void {
   if (!VERSION_RE.test(version!)) {
     fail(`NEW_VERSION (${version}) does not match MAJOR.MINOR.PATCH.MICRO. Aborting.`, 2);
   }
-  const versionMode = readVersionMode(cwd);
   const versionPath = resolveVersionPath(cwd, argVal(args, "--version-path"));
   writeFileSync(versionPath, version + "\n");
-  const updatePackageJson = versionMode === "dual-write" && existsSync(join(cwd, "package.json"));
-  if (updatePackageJson) {
+  if (existsSync(join(cwd, "package.json"))) {
     try {
       writePkgVersion(cwd, version!);
     } catch {
@@ -210,16 +172,10 @@ function cmdWrite(args: string[], cwd: string): void {
       );
     }
   }
-  process.stdout.write(
-    JSON.stringify({ wrote: version, packageJson: updatePackageJson, versionMode }) + "\n",
-  );
+  process.stdout.write(JSON.stringify({ wrote: version, packageJson: existsSync(join(cwd, "package.json")) }) + "\n");
 }
 
 function cmdRepair(args: string[], cwd: string): void {
-  const versionMode = readVersionMode(cwd);
-  if (versionMode === "version-only") {
-    fail('repair is not applicable when .gstack/version-mode is "version-only".', 2);
-  }
   const versionPath = resolveVersionPath(cwd, argVal(args, "--version-path"));
   const current = readVersionFile(versionPath);
   if (!VERSION_RE.test(current)) {
@@ -241,7 +197,7 @@ function cmdRepair(args: string[], cwd: string): void {
 }
 
 // Exported for unit tests (pure logic, no I/O).
-export { classifyState, readVersionMode, VERSION_RE, type State, type VersionMode };
+export { classifyState, VERSION_RE, type State };
 
 if (import.meta.main) {
   const [sub, ...rest] = process.argv.slice(2);
