@@ -33,6 +33,12 @@ describe('classifyState (idempotency)', () => {
   test('DRIFT_UNEXPECTED when VERSION matches base but pkg diverges (manual edit)', () => {
     expect(classifyState('1.1.0.0', '1.1.0.0', true, '1.2.0.0')).toBe('DRIFT_UNEXPECTED');
   });
+  test('FRESH in explicit version-only mode even when package.json differs', () => {
+    expect(classifyState('1.1.0.0', '1.1.0.0', true, '0.8.0.0', 'version-only')).toBe('FRESH');
+  });
+  test('ALREADY_BUMPED in explicit version-only mode even when package.json differs', () => {
+    expect(classifyState('1.2.0.0', '1.1.0.0', true, '0.8.0.0', 'version-only')).toBe('ALREADY_BUMPED');
+  });
 });
 
 describe('VERSION_RE', () => {
@@ -54,7 +60,7 @@ describe('write (FRESH bump)', () => {
     fs.writeFileSync(path.join(dir, 'VERSION'), '1.0.0.0\n');
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0.0', scripts: { t: 'y' } }, null, 2) + '\n');
     const out = execFileSync('bun', [BIN, 'write', '--version', '1.1.0.0'], { cwd: dir }).toString();
-    expect(JSON.parse(out)).toEqual({ wrote: '1.1.0.0', packageJson: true });
+    expect(JSON.parse(out)).toEqual({ wrote: '1.1.0.0', packageJson: true, versionMode: 'dual-write' });
     expect(fs.readFileSync(path.join(dir, 'VERSION'), 'utf-8').trim()).toBe('1.1.0.0');
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8'));
     expect(pkg.version).toBe('1.1.0.0');
@@ -72,9 +78,37 @@ describe('write (FRESH bump)', () => {
     const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'vbump-noPkg-'));
     fs.writeFileSync(path.join(d2, 'VERSION'), '0.1.0.0\n');
     const out = execFileSync('bun', [BIN, 'write', '--version', '0.2.0.0'], { cwd: d2 }).toString();
-    expect(JSON.parse(out)).toEqual({ wrote: '0.2.0.0', packageJson: false });
+    expect(JSON.parse(out)).toEqual({ wrote: '0.2.0.0', packageJson: false, versionMode: 'dual-write' });
     expect(fs.readFileSync(path.join(d2, 'VERSION'), 'utf-8').trim()).toBe('0.2.0.0');
     fs.rmSync(d2, { recursive: true, force: true });
+  });
+
+  test('explicit version-only mode leaves package.json unchanged', () => {
+    const d3 = fs.mkdtempSync(path.join(os.tmpdir(), 'vbump-versionOnly-'));
+    fs.mkdirSync(path.join(d3, '.gstack'));
+    fs.writeFileSync(path.join(d3, '.gstack', 'version-mode'), 'version-only\n');
+    fs.writeFileSync(path.join(d3, 'VERSION'), '0.8.20.1\n');
+    fs.writeFileSync(path.join(d3, 'package.json'), JSON.stringify({ name: 'x', version: '0.8.0.0' }, null, 2) + '\n');
+    const out = execFileSync('bun', [BIN, 'write', '--version', '0.8.21.0'], { cwd: d3 }).toString();
+    expect(JSON.parse(out)).toEqual({ wrote: '0.8.21.0', packageJson: false, versionMode: 'version-only' });
+    expect(fs.readFileSync(path.join(d3, 'VERSION'), 'utf-8').trim()).toBe('0.8.21.0');
+    expect(JSON.parse(fs.readFileSync(path.join(d3, 'package.json'), 'utf-8')).version).toBe('0.8.0.0');
+    fs.rmSync(d3, { recursive: true, force: true });
+  });
+
+  test('invalid version-mode fails before writing either version source', () => {
+    const d4 = fs.mkdtempSync(path.join(os.tmpdir(), 'vbump-invalidMode-'));
+    fs.mkdirSync(path.join(d4, '.gstack'));
+    fs.writeFileSync(path.join(d4, '.gstack', 'version-mode'), 'VERSION_ONLY\n');
+    fs.writeFileSync(path.join(d4, 'VERSION'), '1.0.0.0\n');
+    fs.writeFileSync(path.join(d4, 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0.0' }, null, 2) + '\n');
+    let code = 0;
+    try { execFileSync('bun', [BIN, 'write', '--version', '1.1.0.0'], { cwd: d4, stdio: 'pipe' }); }
+    catch (e: any) { code = e.status; }
+    expect(code).toBe(2);
+    expect(fs.readFileSync(path.join(d4, 'VERSION'), 'utf-8').trim()).toBe('1.0.0.0');
+    expect(JSON.parse(fs.readFileSync(path.join(d4, 'package.json'), 'utf-8')).version).toBe('1.0.0.0');
+    fs.rmSync(d4, { recursive: true, force: true });
   });
 });
 
@@ -97,6 +131,20 @@ describe('repair (DRIFT_STALE_PKG)', () => {
     try { execFileSync('bun', [BIN, 'repair'], { cwd: dir, stdio: 'pipe' }); }
     catch (e: any) { code = e.status; }
     expect(code).toBe(2);
+  });
+
+  test('is unavailable in explicit version-only mode and leaves package.json unchanged', () => {
+    const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'vbump-repair-versionOnly-'));
+    fs.mkdirSync(path.join(d2, '.gstack'));
+    fs.writeFileSync(path.join(d2, '.gstack', 'version-mode'), 'version-only\n');
+    fs.writeFileSync(path.join(d2, 'VERSION'), '2.0.0.0\n');
+    fs.writeFileSync(path.join(d2, 'package.json'), JSON.stringify({ name: 'x', version: '1.9.0.0' }, null, 2) + '\n');
+    let code = 0;
+    try { execFileSync('bun', [BIN, 'repair'], { cwd: d2, stdio: 'pipe' }); }
+    catch (e: any) { code = e.status; }
+    expect(code).toBe(2);
+    expect(JSON.parse(fs.readFileSync(path.join(d2, 'package.json'), 'utf-8')).version).toBe('1.9.0.0');
+    fs.rmSync(d2, { recursive: true, force: true });
   });
 });
 
@@ -130,4 +178,18 @@ describe('classify (idempotency over a real git base)', () => {
     expect(parsed.baseVersion).toBe('1.0.0.0');
     expect(parsed.currentVersion).toBe('1.1.0.0');
   });
+
+  test('honours an explicit version-only contract over a divergent package.json', () => {
+    fs.mkdirSync(path.join(dir, '.gstack'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.gstack', 'version-mode'), 'version-only\n');
+    fs.writeFileSync(path.join(dir, 'VERSION'), '1.0.0.0\n');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'x', version: '0.8.0.0' }, null, 2) + '\n');
+    const out = execFileSync('bun', [BIN, 'classify', '--base', 'main'], { cwd: dir }).toString();
+    const parsed = JSON.parse(out);
+    expect(parsed.state).toBe('FRESH');
+    expect(parsed.versionMode).toBe('version-only');
+    expect(parsed.pkgExists).toBe(true);
+    expect(parsed.pkgVersion).toBeNull();
+  });
+
 });

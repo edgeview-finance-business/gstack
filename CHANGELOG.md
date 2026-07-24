@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.60.1.1] - 2026-07-24
+
+## **`/ship` now supports explicit VERSION-only repositories without weakening drift protection elsewhere.**
+
+Repositories whose canonical release source is `VERSION` can opt in by
+committing `.gstack/version-mode` with the exact contents `version-only`.
+`gstack-version-bump` then ignores `package.json.version`, writes only VERSION,
+and refuses the package repair command. The default remains the existing
+dual-write contract: VERSION/package divergence still produces
+`DRIFT_UNEXPECTED` or `DRIFT_STALE_PKG`, preserving accidental half-write
+detection and repair.
+
+### Itemized changes
+
+#### Added
+
+- `bin/gstack-version-bump`: fail-loud `version-only` contract parsing for
+  classify, write, and repair; JSON output now identifies the selected mode.
+- `test/gstack-version-bump.test.ts`: regression coverage for explicit
+  VERSION-only classification and writes, malformed contracts, package
+  immutability, and the unchanged default drift states.
+
+#### Changed
+
+- `ship/SKILL.md.tmpl` and generated host artefacts: document the explicit
+  opt-in and prohibit repository-name or divergence-based inference.
+
 ## [1.60.1.0] - 2026-07-09
 
 ## **The /autoplan dual-voice eval is back on the board, catching real regressions.**
