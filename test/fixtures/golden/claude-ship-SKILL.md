@@ -1039,6 +1039,14 @@ The deterministic version-state logic is the tested **`gstack-version-bump`** CL
 (classify / write / repair). The bump-LEVEL decision and queue-collision handling
 stay agent judgment; the slot pick stays `gstack-next-version`.
 
+The default repository contract is dual-write: `VERSION` and
+`package.json.version` move together. A repository whose canonical release
+source is `VERSION` only MUST opt in by committing `.gstack/version-mode` with
+the exact contents `version-only`. In that mode, package.json may still exist
+for build tooling but its version field is not read, written, or repaired.
+Malformed mode files fail loud before any write. Never infer this mode from a
+repository name or from already-divergent version values.
+
 1. **Classify state** — pure reader, never writes:
    ```bash
    bun run ~/.claude/skills/gstack/bin/gstack-version-bump classify --base <base>
@@ -1046,8 +1054,8 @@ stay agent judgment; the slot pick stays `gstack-next-version`.
    Read the JSON `state` and dispatch:
    - **FRESH** → do the bump (steps 2-4).
    - **ALREADY_BUMPED** → skip the bump, but run the queue-drift check (step 3) with the reported `currentVersion`. If the queue moved (next free version differs), **AskUserQuestion**: rebump to the new version (rewrites CHANGELOG header + PR title) or keep current (CI version-gate will reject until resolved).
-   - **DRIFT_STALE_PKG** → run `gstack-version-bump repair` (syncs package.json to VERSION). No re-bump; reuse `currentVersion` for CHANGELOG + PR.
-   - **DRIFT_UNEXPECTED** → **STOP**. package.json disagrees with VERSION while VERSION matches base — a manual edit bypassed /ship. Reconcile manually, then re-run.
+   - **DRIFT_STALE_PKG** → in the default dual-write mode, run `gstack-version-bump repair` (syncs package.json to VERSION). No re-bump; reuse `currentVersion` for CHANGELOG + PR. This state is unreachable in explicit version-only mode.
+   - **DRIFT_UNEXPECTED** → **STOP**. In the default dual-write mode, package.json disagrees with VERSION while VERSION matches base — a manual edit bypassed /ship. Reconcile manually, then re-run. This state is unreachable in explicit version-only mode.
 
 2. **Decide the bump level** from the diff (agent judgment):
    - **MICRO**: <50 lines, trivial tweaks/config. **PATCH**: 50+ lines, no feature signals.
@@ -1065,7 +1073,7 @@ stay agent judgment; the slot pick stays `gstack-next-version`.
    ```bash
    bun run ~/.claude/skills/gstack/bin/gstack-version-bump write --version "$NEW_VERSION"
    ```
-   The CLI validates the 4-digit `MAJOR.MINOR.PATCH.MICRO` pattern and writes **both** VERSION and package.json. On a half-write (VERSION written, package.json failed) it exits 3 — re-run, and classify will report DRIFT_STALE_PKG for `repair` to fix.
+   The CLI validates the 4-digit `MAJOR.MINOR.PATCH.MICRO` pattern. In the default dual-write mode it writes **both** VERSION and package.json; on a half-write (VERSION written, package.json failed) it exits 3 — re-run, and classify will report DRIFT_STALE_PKG for `repair` to fix. In explicit version-only mode it writes only VERSION and leaves package.json byte-for-byte unchanged.
 
 5. **Record the release decision** (durable cross-session memory). The bump level is a real decision the next session should not re-derive blind:
    ```bash
