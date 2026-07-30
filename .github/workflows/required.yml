@@ -1,0 +1,47 @@
+name: Required
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: required-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: CI / Required
+    runs-on: ubicloud-standard-8
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build distributions
+        run: bun run build
+
+      - name: Verify required-gate contract
+        run: bun test test/required-workflow.test.ts
+
+  secrets:
+    name: Security / Secrets
+    runs-on: ubicloud-standard-8
+    timeout-minutes: 15
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan pull-request commits
+        uses: trufflesecurity/trufflehog@ac39a5653be27b1a6613d75e18535764cc7a11cf
+        with:
+          extra_args: --results=verified,unknown,unverified --fail --fail-on-scan-errors
