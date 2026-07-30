@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.60.2.0] - 2026-07-30
+
+### Added
+
+- Pull requests now report stable `CI / Required` and `Security / Secrets` checks on every change, with no path-filter gaps.
+- The required CI check builds all distributions and verifies its own branch-protection contract; the independent security check scans pull-request history for secrets and fails closed on findings or scanner errors.
+
 ## [1.60.1.0] - 2026-07-09
 
 ## **The /autoplan dual-voice eval is back on the board, catching real regressions.**
